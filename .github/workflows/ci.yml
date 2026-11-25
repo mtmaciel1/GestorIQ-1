@@ -1,0 +1,94 @@
+name: GestorIQ CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TEST_API_URL: http://127.0.0.1:18769
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix frontend
+      - run: npm run lint --prefix backend
+      - run: npm run lint --prefix frontend
+      - run: npm test --prefix backend
+      - run: npm audit --prefix backend --audit-level=moderate
+      - run: npm audit --prefix frontend --audit-level=moderate
+      - run: npm run build --prefix frontend
+      - name: Prepare isolated Compose environment
+        run: |
+          mkdir -p .qa
+          {
+            echo 'GESTORIQ_ENV_FILE=.qa/compose.env'
+            echo 'HTTP_PORT=18769'
+            echo 'DB_NAME=gestoriq_test'
+            echo 'DB_USER=postgres'
+            echo "DB_PASSWORD=$(openssl rand -hex 24)"
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo 'ADMIN_EMAIL=ci-admin@example.test'
+            echo "ADMIN_PASSWORD=$(openssl rand -hex 24)"
+            echo 'ALLOW_DEMO_SEED=true'
+          } > .qa/compose.env
+      - name: Build and start isolated containers
+        run: |
+          docker compose --env-file .qa/compose.env -p gestoriq-ci config --quiet
+          docker compose --env-file .qa/compose.env -p gestoriq-ci up --build --wait
+          docker compose --env-file .qa/compose.env -p gestoriq-ci exec -T app node command.js seed-admin
+          docker compose --env-file .qa/compose.env -p gestoriq-ci exec -T app node command.js seed
+      - name: Run API and cache integration tests
+        run: |
+          node --env-file=.qa/compose.env --test backend/test/integration.test.js
+          docker run --rm --network gestoriq-ci_app-network \
+            -e TEST_REDIS_URL=redis://redis:6379 \
+            --mount "type=bind,source=$PWD/backend/test,target=/app/test,readonly" \
+            gestoriq-ci-app node --test test/cache.test.js
+      - name: Verify migration of a legacy schema
+        run: |
+          docker compose --env-file .qa/compose.env -p gestoriq-ci exec -T postgres createdb -U postgres gestoriq_legacy_test
+          docker run --rm --network gestoriq-ci_app-network --env-file .qa/compose.env \
+            -e DB_NAME=gestoriq_legacy_test -e DB_HOST=postgres \
+            --mount "type=bind,source=$PWD/backend/test,target=/app/test,readonly" \
+            gestoriq-ci-app node --test test/migration.test.js
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run browser tests
+        run: node --env-file=.qa/compose.env frontend/node_modules/@playwright/test/cli.js test --config frontend/playwright.config.js
+      - name: Stop isolated containers
+        if: always()
+        run: |
+          if [ -f .qa/compose.env ]; then
+            docker compose --env-file .qa/compose.env -p gestoriq-ci down --volumes
+          fi
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.5
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate

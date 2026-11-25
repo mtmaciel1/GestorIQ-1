@@ -1,31 +1,21 @@
-const crypto = require('crypto');
+const { randomBytes, pbkdf2, timingSafeEqual } = require('node:crypto');
+const { promisify } = require('node:util');
 
-const ITERATIONS = 120000;
-const KEY_LENGTH = 64;
-const DIGEST = 'sha512';
+const derive = promisify(pbkdf2);
+const ITERATIONS = 220000;
 
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, salt, ITERATIONS, KEY_LENGTH, DIGEST).toString('hex');
-
-  return `${ITERATIONS}:${salt}:${hash}`;
+async function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  const hash = await derive(password, salt, ITERATIONS, 64, 'sha512');
+  return `${ITERATIONS}:${salt}:${hash.toString('hex')}`;
 }
 
-function verifyPassword(password, storedHash) {
+async function verifyPassword(password, storedHash) {
   const [iterations, salt, hash] = String(storedHash).split(':');
-
-  if (!iterations || !salt || !hash) {
-    return false;
-  }
-
-  const calculated = crypto
-    .pbkdf2Sync(password, salt, Number(iterations), KEY_LENGTH, DIGEST)
-    .toString('hex');
-
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(calculated, 'hex'));
+  const rounds = Number(iterations);
+  if (!Number.isInteger(rounds) || rounds < 120000 || rounds > 1000000 ||
+      !/^[a-f0-9]{32}$/i.test(salt || '') || !/^[a-f0-9]{128}$/i.test(hash || '')) return false;
+  return timingSafeEqual(Buffer.from(hash, 'hex'), await derive(password, salt, rounds, 64, 'sha512'));
 }
 
-module.exports = {
-  hashPassword,
-  verifyPassword,
-};
+module.exports = { hashPassword, verifyPassword };

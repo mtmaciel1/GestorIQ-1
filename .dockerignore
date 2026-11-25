@@ -1,83 +1,10 @@
-# ============================================================================
-# BUILD CONTEXT OPTIMIZATION
-# Tudo listado aqui NÃO é copiado para o daemon Docker
-# Reduz tempo de build e tamanho do contexto
-# ============================================================================
-
-# ============================================================================
-# DEPENDENCIES & ARTIFACTS
-# ============================================================================
-node_modules/
-npm-debug.log
-package-lock.json
-yarn.lock
-.npm
-dist/
-build/
-
-# ============================================================================
-# ENVIRONMENT & SECRETS (nunca enviar ao Docker)
-# ============================================================================
-.env
-.env.local
-.env.*.local
-*.pem
-*.key
-
-# ============================================================================
-# VERSION CONTROL
-# ============================================================================
-.git
-.gitignore
-.gitattributes
-.github/
-
-# ============================================================================
-# IDE & EDITOR
-# ============================================================================
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-.editorconfig
-*.sublime-project
-*.sublime-workspace
-
-# ============================================================================
-# DOCUMENTATION (copiar manualmente se necessário)
-# ============================================================================
-docs/
-README.md
-CHANGELOG.md
-
-# ============================================================================
-# DOCKER
-# ============================================================================
-Dockerfile*
-docker-compose*.yml
-.dockerignore
-
-# ============================================================================
-# TESTING & CI/CD
-# ============================================================================
-.github/
-.gitlab-ci.yml
-.travis.yml
-.circleci/
-coverage/
-.nyc_output/
-
-# ============================================================================
-# MISC
-# ============================================================================
-.cache/
-.tmp/
-tmp/
-logs/
-*.log
-.DS_Store
-Thumbs.db
-LICENSE
-
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/src/
+!frontend/src/**
+!nginx/
+!nginx/nginx.conf

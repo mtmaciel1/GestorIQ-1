@@ -1,127 +1,74 @@
 const { query } = require('../config/database');
+const { failure, parseId } = require('../utils/http');
+const { page, text, validate } = require('../utils/validation');
 
-function ensurePayload(payload, requiredFields = [], { partial = false } = {}) {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    const error = new Error('Dados da requisicao sao obrigatorios.');
-    error.statusCode = 400;
-    throw error;
-  }
-
-  if (!partial) {
-    for (const field of requiredFields) {
-      if (payload[field] === undefined || payload[field] === null || payload[field] === '') {
-        const error = new Error(`Campo obrigatorio ausente: ${field}.`);
-        error.statusCode = 400;
-        throw error;
-      }
-    }
-  }
-}
-
-function pick(payload, allowedFields) {
-  return allowedFields.reduce((data, field) => {
-    if (payload[field] !== undefined) {
-      data[field] = payload[field];
-    }
-
-    return data;
-  }, {});
-}
-
-function createCrudService({ table, allowedFields, requiredFields, publicFields = allowedFields }) {
-  const returning = ['id', ...publicFields, 'created_at', 'updated_at'].join(', ');
+function createCrudService({ table, fields, rules, required, search = ['nome'], filters = {}, extra = '', sorts = {} }) {
+  const columns = ['id', ...fields, 'created_at', 'updated_at'].join(', ');
+  const select = extra ? `${columns}, ${extra}` : columns;
 
   async function list(filter = {}) {
-    if (filter.categoria_id && table === 'produtos') {
-      const result = await query(
-        `SELECT ${returning} FROM produtos WHERE categoria_id = $1 ORDER BY id`,
-        [filter.categoria_id],
-      );
-      return result.rows;
+    const conditions = [];
+    const values = [];
+    const parameter = (value) => '$' + values.push(value);
+    if (filter.q !== undefined && filter.q !== '') {
+      const term = text(filter.q, 'Busca', 160).replace(/[\\%_]/g, '\\$&');
+      const pattern = parameter('%' + term + '%');
+      conditions.push('(' + search.map((field) => `${field} ILIKE ${pattern}`).join(' OR ') + ')');
+    }
+    for (const [key, condition] of Object.entries(filters)) {
+      if (filter[key] !== undefined) conditions.push(condition(filter[key], parameter));
+    }
+    const sort = filter.sort ?? 'id';
+    const direction = filter.direction ?? 'asc';
+    if ((sort !== 'id' && !Object.hasOwn(sorts, sort)) || !['asc', 'desc'].includes(direction)) {
+      throw failure(400, 'Ordenação inválida.');
     }
 
-    const result = await query(`SELECT ${returning} FROM ${table} ORDER BY id`);
-    return result.rows;
+    const order = sort === 'id' ? 'id' : sorts[sort];
+    const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
+    const pagination = page(filter);
+    const sql = `FROM ${table}${where}`;
+    const ordered = `ORDER BY ${order} ${direction}, id`;
+    if (!pagination) return (await query(`SELECT ${select} ${sql} ${ordered}`, values)).rows;
+
+    const count = await query(`SELECT count(*)::int AS total ${sql}`, values);
+    const result = await query(`SELECT ${select} ${sql} ${ordered} LIMIT ${parameter(pagination.limit)} OFFSET ${parameter(pagination.offset)}`, values);
+    return { items: result.rows, page: pagination.page, limit: pagination.limit, total: count.rows[0].total };
   }
 
-  async function getById(id) {
-    const result = await query(`SELECT ${returning} FROM ${table} WHERE id = $1`, [id]);
-
-    if (result.rowCount === 0) {
-      const error = new Error('Registro nao encontrado.');
-      error.statusCode = 404;
-      throw error;
-    }
-
+  async function getById(id, run = query) {
+    const result = await run(`SELECT ${select} FROM ${table} WHERE id = $1`, [id]);
+    if (!result.rowCount) throw failure(404, 'Registro não encontrado.');
     return result.rows[0];
   }
 
-  async function create(payload) {
-    ensurePayload(payload, requiredFields);
-    const data = pick(payload, allowedFields);
-    const fields = Object.keys(data);
-    const placeholders = fields.map((_, index) => `$${index + 1}`).join(', ');
-    const values = fields.map((field) => data[field]);
+  async function create(payload, run = query) {
+    return save(null, validate(payload, rules, required), run);
+  }
 
-    const result = await query(
-      `INSERT INTO ${table} (${fields.join(', ')}) VALUES (${placeholders}) RETURNING ${returning}`,
-      values,
-    );
+  async function update(id, payload, run = query) {
+    return save(parseId(id), validate(payload, rules), run);
+  }
 
+  async function save(id, data, run) {
+    const names = Object.keys(data);
+    if (!names.length) throw failure(400, 'Nenhum campo válido informado.');
+    const values = Object.values(data);
+    const parameters = names.map((_, index) => '$' + (index + 1));
+    const statement = id === null
+      ? `INSERT INTO ${table} (${names.join(', ')}) VALUES (${parameters.join(', ')})`
+      : `UPDATE ${table} SET ${names.map((field, index) => `${field} = ${parameters[index]}`).join(', ')},
+          updated_at = CURRENT_TIMESTAMP WHERE id = $${values.push(id)}`;
+    const result = await run(`${statement} RETURNING ${columns}`, values);
+    if (!result.rowCount) throw failure(404, 'Registro não encontrado.');
     return result.rows[0];
   }
 
-  async function update(id, payload) {
-    ensurePayload(payload, requiredFields, { partial: true });
-    const data = pick(payload, allowedFields);
-    const fields = Object.keys(data);
-
-    if (fields.length === 0) {
-      const error = new Error('Nenhum campo valido informado.');
-      error.statusCode = 400;
-      throw error;
-    }
-
-    const assignments = fields.map((field, index) => `${field} = $${index + 1}`);
-    const values = fields.map((field) => data[field]);
-    values.push(id);
-
-    const result = await query(
-      `UPDATE ${table}
-       SET ${assignments.join(', ')}, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $${values.length}
-       RETURNING ${returning}`,
-      values,
-    );
-
-    if (result.rowCount === 0) {
-      const error = new Error('Registro nao encontrado.');
-      error.statusCode = 404;
-      throw error;
-    }
-
-    return result.rows[0];
+  async function remove(id, run = query) {
+    if (!(await run(`DELETE FROM ${table} WHERE id = $1`, [id])).rowCount) throw failure(404, 'Registro não encontrado.');
   }
 
-  async function remove(id) {
-    const result = await query(`DELETE FROM ${table} WHERE id = $1`, [id]);
-
-    if (result.rowCount === 0) {
-      const error = new Error('Registro nao encontrado.');
-      error.statusCode = 404;
-      throw error;
-    }
-  }
-
-  return {
-    list,
-    getById,
-    create,
-    update,
-    remove,
-  };
+  return { list, getById, create, update, remove };
 }
 
-module.exports = {
-  createCrudService,
-};
+module.exports = { createCrudService };

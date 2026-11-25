@@ -4,11 +4,11 @@ const swaggerDocument = {
     title: 'GestorIQ API',
     version: '1.0.0',
     description:
-      'API REST para controle de estoque. Rotas de login/registro sao publicas; os CRUDs exigem autenticacao via Bearer JWT.',
+      'API REST para controle de estoque. Login público; cadastro opcional. Consulte docs/API_REFERENCE.md para perfis, filtros e movimentações.',
   },
   servers: [
     {
-      url: 'http://localhost/api',
+      url: '/api',
       description: 'Servidor local via Nginx',
     },
   ],
@@ -27,7 +27,7 @@ const swaggerDocument = {
         required: ['email', 'senha'],
         properties: {
           email: { type: 'string', format: 'email', example: 'admin@gestoriq.com' },
-          senha: { type: 'string', example: 'senha123' },
+          senha: { type: 'string', example: 'example-password' },
         },
       },
       LoginResponse: {
@@ -42,7 +42,7 @@ const swaggerDocument = {
         properties: {
           nome:  { type: 'string', example: 'Ana Souza' },
           email: { type: 'string', format: 'email', example: 'ana@gestoriq.com' },
-          senha: { type: 'string', example: 'senha123' },
+          senha: { type: 'string', example: 'example-password' },
         },
       },
       Usuario: {

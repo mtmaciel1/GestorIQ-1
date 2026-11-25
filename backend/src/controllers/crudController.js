@@ -1,60 +1,17 @@
-const { parseId, sendError } = require('../utils/http');
+const { parseId } = require('../utils/http');
 
-function createCrudController(service, label) {
-  async function list(req, res) {
-    try {
-      const data = await service.list(req.query);
-      return res.status(200).json(data);
-    } catch (error) {
-      return sendError(res, error);
-    }
-  }
-
-  async function getById(req, res) {
-    try {
-      const data = await service.getById(parseId(req.params.id, `ID de ${label}`));
-      return res.status(200).json(data);
-    } catch (error) {
-      return sendError(res, error);
-    }
-  }
-
-  async function create(req, res) {
-    try {
-      const data = await service.create(req.body);
-      return res.status(201).json(data);
-    } catch (error) {
-      return sendError(res, error);
-    }
-  }
-
-  async function update(req, res) {
-    try {
-      const data = await service.update(parseId(req.params.id, `ID de ${label}`), req.body);
-      return res.status(200).json(data);
-    } catch (error) {
-      return sendError(res, error);
-    }
-  }
-
-  async function remove(req, res) {
-    try {
-      await service.remove(parseId(req.params.id, `ID de ${label}`));
-      return res.status(204).send();
-    } catch (error) {
-      return sendError(res, error);
-    }
-  }
-
+function createCrudController(service, label, create = (req) => service.create(req.body)) {
+  const id = (req) => parseId(req.params.id, `ID de ${label}`);
   return {
-    list,
-    getById,
-    create,
-    update,
-    remove,
+    list: async (req, res) => res.json(await service.list(req.query)),
+    getById: async (req, res) => res.json(await service.getById(id(req))),
+    create: async (req, res) => res.status(201).json(await create(req)),
+    update: async (req, res) => res.json(await service.update(id(req), req.body)),
+    remove: async (req, res) => {
+      await service.remove(id(req));
+      res.status(204).end();
+    },
   };
 }
 
-module.exports = {
-  createCrudController,
-};
+module.exports = { createCrudController };
